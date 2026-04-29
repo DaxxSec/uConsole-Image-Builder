@@ -441,12 +441,23 @@ jobs:
           # Add BunsenLabs apt repository when building the bunsenlabs target.
           # BL Carbon ships for trixie. Keyring is installed from a pinned .deb URL
           # because BL recommends the keyring package over apt-key.
+          #
+          # IMPORTANT: BL Carbon's InRelease declares Architectures: amd64 only --
+          # even though binary-arm64/Packages.gz physically exists, apt won't fetch
+          # it because the suite metadata doesn't list arm64. We work around this by
+          # adding the source as [arch=amd64]: apt will pull the amd64 Packages
+          # index and find that every BL-specific package (bunsen-meta-base,
+          # bunsen-configs-base, bunsen-themes-base, etc.) is Architecture: all,
+          # which is by definition installable on any arch. Dependencies pulled
+          # from BL (openbox, jgmenu, etc.) come from Debian trixie main arm64,
+          # not from BL's repo, so the arm64-on-amd64-source trick is safe.
+          # We drop the trixie-backports source: it declares Architectures: i386 amd64
+          # only, has no arm64 dir at all, and isn't needed for bunsen-meta-base.
           if [ "${{ matrix.desktop }}" == "bunsenlabs" ] && [ "${{ matrix.distro }}" == "trixie" ]; then
             BL_KEYRING_URL="https://pkg.bunsenlabs.org/debian/pool/main/b/bunsen-keyring/bunsen-archive-keyring_2025.07.21+bl13.1-1_all.deb"
             sudo chroot $MOUNT_POINT /bin/bash -c "wget -q -O /tmp/bunsen-keyring.deb $BL_KEYRING_URL"
             sudo chroot $MOUNT_POINT /bin/bash -c "dpkg -i /tmp/bunsen-keyring.deb && rm /tmp/bunsen-keyring.deb"
-            sudo chroot $MOUNT_POINT /bin/bash -c "echo 'deb http://pkg.bunsenlabs.org/debian carbon main' > /etc/apt/sources.list.d/bunsenlabs.list"
-            sudo chroot $MOUNT_POINT /bin/bash -c "echo 'deb http://pkg.bunsenlabs.org/debian trixie-backports main' >> /etc/apt/sources.list.d/bunsenlabs.list"
+            sudo chroot $MOUNT_POINT /bin/bash -c "echo 'deb [arch=amd64] http://pkg.bunsenlabs.org/debian carbon main' > /etc/apt/sources.list.d/bunsenlabs.list"
             sudo chroot $MOUNT_POINT /bin/bash -c "apt update"
           fi
 
