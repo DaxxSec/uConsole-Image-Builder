@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       kernel_mode:
-        description: 'Kernel mode (build/prebuilt)'
+        description: 'Kernel mode (build/prebuilt) - prebuilt required for CM5'
         required: true
-        default: build
+        default: prebuilt
         type: choice
         options:
           - build
@@ -28,7 +28,7 @@ on:
         default: 'rpi-6.12.y'
         type: string
 env:
-  KERNEL_MODE: ${{ github.event.inputs.kernel_mode || 'build' }}
+  KERNEL_MODE: ${{ github.event.inputs.kernel_mode || 'prebuilt' }}
   KERNEL_ARCH: ${{ github.event.inputs.kernel_arch || 'arm64' }}
   KERNEL_BRANCH: ${{ github.event.inputs.kernel_branch || 'rpi-6.12.y' }}
   # apt packages that will be installed on the images
@@ -139,9 +139,9 @@ jobs:
       contents: read
     strategy:
       matrix:
-        distro: [trixie, jammy]
+        distro: [trixie]
         uconsole_core: [all]
-        desktop: [gnome, kde, cinnamon, mate, xfce, lxde, lxqt, gnome-flashback]
+        desktop: [bunsenlabs, xfce]
     outputs:
       image: ${{ matrix.distro }}
       kernel_arch: ${{ env.KERNEL_ARCH }}      
@@ -215,9 +215,20 @@ jobs:
                 echo "DESKTOP_TASK=task-gnome-flashback-desktop" >> $GITHUB_ENV
               fi
               ;;
+            bunsenlabs)
+              # BunsenLabs Carbon = Debian 13 (trixie). bunsen-meta-base avoids the
+              # x86-only microcode deps that bunsen-meta-all/-lite carry. We layer on a
+              # terminal, browser, audio stack, and NM applet that -base intentionally omits.
+              if [ "${{ matrix.distro }}" == "trixie" ]; then
+                echo "DESKTOP_TASK=bunsen-meta-base xfce4-terminal firefox-esr pipewire-audio pavucontrol network-manager-gnome" >> $GITHUB_ENV
+              else
+                echo "ERROR: bunsenlabs desktop is only supported on trixie (BL Carbon)"
+                exit 1
+              fi
+              ;;
             *)
               echo "ERROR: Unknown desktop environment: ${{ matrix.desktop }}"
-              echo "Supported desktop environments: gnome, kde, cinnamon, mate, xfce, lxde, lxqt, gnome-flashback"
+              echo "Supported desktop environments: gnome, kde, cinnamon, mate, xfce, lxde, lxqt, gnome-flashback, bunsenlabs"
               exit 1
               ;;
           esac
@@ -430,8 +441,20 @@ jobs:
           if [ "${{ matrix.distro }}" == "bookworm" ]; then            
             sudo chroot $MOUNT_POINT /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --assume-yes ${{ env.DEBIAN_TASKS }}"
           fi
-          if [ "${{ matrix.distro }}" == "trixie" ]; then            
+          if [ "${{ matrix.distro }}" == "trixie" ]; then
             sudo chroot $MOUNT_POINT /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --assume-yes ${{ env.DEBIAN_TASKS }}"
+          fi
+
+          # Add BunsenLabs apt repository when building the bunsenlabs target.
+          # BL Carbon ships for trixie. Keyring is installed from a pinned .deb URL
+          # because BL recommends the keyring package over apt-key.
+          if [ "${{ matrix.desktop }}" == "bunsenlabs" ] && [ "${{ matrix.distro }}" == "trixie" ]; then
+            BL_KEYRING_URL="https://pkg.bunsenlabs.org/debian/pool/main/b/bunsen-keyring/bunsen-archive-keyring_2025.07.21+bl13.1-1_all.deb"
+            sudo chroot $MOUNT_POINT /bin/bash -c "wget -q -O /tmp/bunsen-keyring.deb $BL_KEYRING_URL"
+            sudo chroot $MOUNT_POINT /bin/bash -c "dpkg -i /tmp/bunsen-keyring.deb && rm /tmp/bunsen-keyring.deb"
+            sudo chroot $MOUNT_POINT /bin/bash -c "echo 'deb http://pkg.bunsenlabs.org/debian carbon main' > /etc/apt/sources.list.d/bunsenlabs.list"
+            sudo chroot $MOUNT_POINT /bin/bash -c "echo 'deb http://pkg.bunsenlabs.org/debian trixie-backports main' >> /etc/apt/sources.list.d/bunsenlabs.list"
+            sudo chroot $MOUNT_POINT /bin/bash -c "apt update"
           fi
 
           sudo chroot $MOUNT_POINT /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt install -y --no-install-recommends ${{ env.DESKTOP_TASK }}"
