@@ -397,27 +397,20 @@ jobs:
           if [ "${{ matrix.distro }}" == "noble" ]; then
             sudo chroot $MOUNT_POINT /bin/bash -c "apt install -y --no-install-recommends linux-firmware linux-firmware-raspi"
           fi
-          if [ "${{ matrix.distro }}" == "bookworm" ]; then
+          if [ "${{ matrix.distro }}" == "bookworm" ] || [ "${{ matrix.distro }}" == "trixie" ]; then
             sudo chroot $MOUNT_POINT /bin/bash -c "apt install -y --no-install-recommends firmware-linux-free firmware-misc-nonfree"
-            #AIO BOARD set up
+            # ak-rex apt repo provides clockworkpi-kernel + BSP (cm-firmware,
+            # audio, backlight, etc.) used later by the clockworkpi-* install,
+            # and hackergadgets-uconsole-aio-board for the AIO expansion hardware.
             sudo chroot $MOUNT_POINT /bin/bash -c "wget -q -O- https://raw.githubusercontent.com/ak-rex/ClockworkPi-apt/main/debian/KEY.gpg | gpg --dearmor | tee /etc/apt/trusted.gpg.d/ak-rex.gpg"
             sudo chroot $MOUNT_POINT /bin/bash -c "echo 'deb [arch=arm64] https://raw.githubusercontent.com/ak-rex/ClockworkPi-apt/main/debian stable main' | tee /etc/apt/sources.list.d/ak-rex.list"
-            sudo chroot $MOUNT_POINT /bin/bash -c "echo 'deb http://http.us.debian.org/debian/ testing non-free contrib main' | tee /etc/apt/sources.list.d/testing.list"
             sudo chroot $MOUNT_POINT /bin/bash -c "apt update"
-            sudo chroot $MOUNT_POINT /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends --assume-yes -y hackergadgets-uconsole-aio-board"
-            sudo chroot $MOUNT_POINT /bin/bash -c "rm /etc/apt/sources.list.d/testing.list"
-            sudo chroot $MOUNT_POINT /bin/bash -c "apt update"
-          fi
-          if [ "${{ matrix.distro }}" == "trixie" ]; then
-            sudo chroot $MOUNT_POINT /bin/bash -c "apt install -y --no-install-recommends firmware-linux-free firmware-misc-nonfree"
-            #AIO BOARD set up
-            sudo chroot $MOUNT_POINT /bin/bash -c "wget -q -O- https://raw.githubusercontent.com/ak-rex/ClockworkPi-apt/main/debian/KEY.gpg | gpg --dearmor | tee /etc/apt/trusted.gpg.d/ak-rex.gpg"
-            sudo chroot $MOUNT_POINT /bin/bash -c "echo 'deb [arch=arm64] https://raw.githubusercontent.com/ak-rex/ClockworkPi-apt/main/debian stable main' | tee /etc/apt/sources.list.d/ak-rex.list"
-            sudo chroot $MOUNT_POINT /bin/bash -c "echo 'deb http://http.us.debian.org/debian/ testing non-free contrib main' | tee /etc/apt/sources.list.d/testing.list"
-            sudo chroot $MOUNT_POINT /bin/bash -c "apt update"
-            sudo chroot $MOUNT_POINT /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends --assume-yes -y hackergadgets-uconsole-aio-board"
-            sudo chroot $MOUNT_POINT /bin/bash -c "rm /etc/apt/sources.list.d/testing.list"
-            sudo chroot $MOUNT_POINT /bin/bash -c "apt update"
+            # Install the AIO board package + its rtl-sdr Depends, but skip the
+            # Recommends (tar1090, pygpsclient, sdrpp-brown). Their postinst scripts
+            # fail in a chroot: tar1090 wants a running readsb/aircraft.json, pygpsclient
+            # calls logname() which returns empty without a login session, sdrpp-brown
+            # wants udev applied. We install those at first boot via /usr/local/bin/install-aio-extras.
+            sudo chroot $MOUNT_POINT /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --assume-yes hackergadgets-uconsole-aio-board"
           fi
          
           #sudo chroot $MOUNT_POINT /bin/bash -c "sed -i 's/exec flash-kernel "$abi"/exec flash-kernel --force "$abi"/g' /etc/kernel/postinst.d/flash-kernel || true"
@@ -616,11 +609,31 @@ jobs:
             echo "Vulkan installed successfully!"
           fi
           EOF
-                                                      
+
+          # First-boot installer for the HackerGadgets AIO board's optional SDR/GPS apps.
+          # These can't be installed during chroot build because their postinst scripts
+          # require a real login session (pygpsclient calls logname()), a running readsb
+          # instance with aircraft.json (tar1090), or applied udev rules (sdrpp-brown).
+          # Run with: sudo install-aio-extras
+          sudo tee $MOUNT_POINT/usr/local/bin/install-aio-extras << 'EOF'
+          #!/bin/bash
+          if [ "$EUID" -ne 0 ]; then
+            echo "Please run as root: sudo install-aio-extras"
+            exit 1
+          fi
+          set -e
+          apt-get update
+          apt-get install -y tar1090 pygpsclient sdrpp-brown
+          echo "AIO board SDR/GPS extras installed. Reboot recommended for udev/services to take effect."
+          rm -f /usr/local/bin/install-aio-extras
+          EOF
+
           sudo chmod +x $MOUNT_POINT/usr/local/bin/pi-apps
           sudo chmod +x $MOUNT_POINT/usr/local/bin/code
           sudo chmod +x $MOUNT_POINT/usr/local/bin/chromium
           sudo chmod +x $MOUNT_POINT/usr/local/bin/firefox
+          sudo chmod +x $MOUNT_POINT/usr/local/bin/vulkan
+          sudo chmod +x $MOUNT_POINT/usr/local/bin/install-aio-extras
 
           sudo chroot $MOUNT_POINT /bin/bash -c "sed -i 's| init=/usr/lib/raspi-config/init_resize\.sh||' /boot/firmware/cmdline.txt"
 
